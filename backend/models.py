@@ -133,16 +133,14 @@ class Result(Base):
 
     user_id = Column(Integer, ForeignKey("public.users.user_id"))
     test_id = Column(Integer, ForeignKey("public.test.test_id"))
-    interview_id = Column(
-        Integer,
-        ForeignKey("public.mockinterview.interview_id"),
-        nullable=True
-    )
+
+    interview_id = Column(Integer, nullable=True)
 
     test_score = Column(Integer, nullable=True)
     interview_score = Column(Integer, nullable=True)
     feedback = Column(Text, nullable=True)
-
+    
+    
 class TestResponse(Base):
     __tablename__ = "test_response"
     __table_args__ = {"schema": "public"}
