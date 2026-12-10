@@ -427,6 +427,7 @@ def get_test_questions(
         for q in questions
     ]
 
+
 @app.post("/api/test-submit")
 def submit_test(
     submission: TestSubmission,
@@ -434,11 +435,28 @@ def submit_test(
     current_user: User = Depends(get_current_user)
 ):
     try:
-        # Calculate the score
         score = 0
         submitted_answers = []
+        response_records = []
+        seen_questions = set()
 
+        if not submission.answers:
+            raise HTTPException(
+                status_code=400,
+                detail="No answers submitted"
+            )
+
+        # Calculate score and prepare responses
         for item in submission.answers:
+
+            if item.ques_id in seen_questions:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Duplicate question: {item.ques_id}"
+                )
+
+            seen_questions.add(item.ques_id)
+
             question = db.query(Question).filter(
                 Question.ques_id == item.ques_id
             ).first()
@@ -452,13 +470,23 @@ def submit_test(
             selected = (item.selected_answer or "").strip()
             correct = question.crt_ans.strip()
 
-            if selected.lower() == correct.lower():
+            is_correct = selected.lower() == correct.lower()
+
+            if is_correct:
                 score += 1
 
             submitted_answers.append({
                 "ques_id": item.ques_id,
                 "selected_answer": selected
             })
+
+            response_records.append(
+                TestResponse(
+                    ques_id=item.ques_id,
+                    selected_answer=selected,
+                    is_correct=is_correct
+                )
+            )
 
         # Create test record
         new_test = Test(
@@ -471,6 +499,12 @@ def submit_test(
         db.add(new_test)
         db.flush()
 
+        # Save individual answers
+        for response in response_records:
+            response.test_id = new_test.test_id
+
+        db.add_all(response_records)
+
         # Create result record
         new_result = Result(
             test_id=new_test.test_id,
@@ -481,6 +515,9 @@ def submit_test(
 
         db.add(new_result)
         db.commit()
+
+        db.refresh(new_test)
+        db.refresh(new_result)
 
         return {
             "message": "Test submitted successfully",
@@ -501,4 +538,3 @@ def submit_test(
             status_code=500,
             detail=str(e)
         )
-    
