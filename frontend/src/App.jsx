@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
 const API_URL = "http://127.0.0.1:8000";
@@ -622,6 +622,10 @@ function McqTest() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState("");
+  const [testResult, setTestResult] = useState(null);
+  const autoSubmitTriggered = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -653,11 +657,63 @@ function McqTest() {
     };
   }, []);
 
+  const submitTest = useCallback(async () => {
+    if (submitting) return;
+
+    setSubmitting(true);
+    setSubmissionError("");
+
+    try {
+      const token = sessionStorage.getItem("access_token");
+      const response = await fetch(`${API_URL}/api/test-submit`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          answers: Object.entries(answers).map(
+            ([ques_id, selected_answer]) => ({
+              ques_id: Number(ques_id),
+              selected_answer,
+            })
+          ),
+        }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to submit your test.");
+      }
+
+      setTestResult(data);
+      setSubmitted(true);
+    } catch (err) {
+      setSubmissionError(
+        err.message || "Unable to submit your test. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }, [answers, submitting]);
+
   useEffect(() => {
-    if (loading || error || submitted || questions.length === 0) return;
+    if (
+      loading ||
+      error ||
+      submitted ||
+      submitting ||
+      questions.length === 0
+    ) {
+      return;
+    }
 
     if (seconds <= 0) {
-      setSubmitted(true);
+      if (!autoSubmitTriggered.current) {
+        autoSubmitTriggered.current = true;
+        const submitTimerId = setTimeout(submitTest, 0);
+        return () => clearTimeout(submitTimerId);
+      }
       return;
     }
 
@@ -666,14 +722,18 @@ function McqTest() {
     }, 1000);
 
     return () => clearTimeout(timerId);
-  }, [seconds, loading, error, submitted, questions.length]);
+  }, [
+    seconds,
+    loading,
+    error,
+    submitted,
+    submitting,
+    questions.length,
+    submitTest,
+  ]);
 
   const answeredCount = Object.keys(answers).length;
   const currentQuestion = questions[index];
-
-  function submitTest() {
-    setSubmitted(true);
-  }
 
   function formatTime(totalSeconds) {
     const minutes = Math.floor(totalSeconds / 60);
@@ -719,22 +779,25 @@ function McqTest() {
   }
 
   if (submitted) {
+    const correctAnswers = testResult?.correct_answers ?? 0;
+    const scorePercent = questions.length
+      ? Math.round((correctAnswers / questions.length) * 100)
+      : 0;
+
     return (
       <section className="section-block">
         <span className="eyebrow">TEST SUMMARY</span>
         <h1>Test submitted</h1>
         <p>
-          You answered {answeredCount} out of {questions.length} questions.
-        </p>
-        <p>
-          Your selected answers are currently held only in this browser. The
-          score is not calculated or saved yet because a secure backend
-          submission endpoint still needs to be added.
+          Your test score has been calculated and saved.
         </p>
         <div className="stats-grid">
           <div className="stat-card">
-            <span className="stat-label">Total questions</span>
-            <strong>{questions.length}</strong>
+            <span className="stat-label">Your score</span>
+            <strong>
+              {correctAnswers} / {questions.length}
+            </strong>
+            <span className="stat-note">{scorePercent}% correct</span>
           </div>
           <div className="stat-card">
             <span className="stat-label">Answered</span>
@@ -753,6 +816,9 @@ function McqTest() {
             setIndex(0);
             setSeconds(20 * 60);
             setSubmitted(false);
+            setTestResult(null);
+            setSubmissionError("");
+            autoSubmitTriggered.current = false;
           }}
         >
           Start a new attempt
@@ -848,8 +914,9 @@ function McqTest() {
               className="primary-button"
               type="button"
               onClick={submitTest}
+              disabled={submitting}
             >
-              Submit Test
+              {submitting ? "Submitting..." : "Submit Test"}
             </button>
           )}
         </div>
@@ -872,6 +939,20 @@ function McqTest() {
         <p className="test-note">
           The timer submits the test automatically when it reaches 00:00.
         </p>
+        {submissionError && (
+          <div className="notice-card" role="alert">
+            <span className="notice-icon">!</span>
+            <p>{submissionError}</p>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={submitTest}
+              disabled={submitting}
+            >
+              Try submitting again
+            </button>
+          </div>
+        )}
       </article>
     </section>
   );
